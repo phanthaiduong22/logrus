@@ -1,0 +1,44 @@
+name: Verify regression
+on:
+  push:
+    branches: [verify/field-prefix-collision]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
+        with:
+          ref: 438dba703471a7267de797b6fd920de91c13274e
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
+        with:
+          go-version: stable
+          cache: false
+      - name: Check revision and formatting
+        run: |
+          go version
+          git log -1 --format='%H %an <%ae> %cn <%ce>'
+          test "$(git rev-parse HEAD)" = "438dba703471a7267de797b6fd920de91c13274e"
+          test "$(git rev-parse HEAD^)" = "4d34fabd0cbaa2c5a8b0d2cb21ad7adc7ffc23f8"
+          test -z "$(gofmt -l formatter.go json_formatter_test.go)"
+      - name: Reproduce on the original code with the new test
+        run: |
+          git restore --source=HEAD^ -- formatter.go
+          if go test -count=1 -v -run '^TestJSONFormatterPrefixedFieldCollision$' . > "$RUNNER_TEMP/before.log" 2>&1; then
+            cat "$RUNNER_TEMP/before.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/before.log"
+          grep -F -- '--- FAIL: TestJSONFormatterPrefixedFieldCollision' "$RUNNER_TEMP/before.log"
+          git restore -- formatter.go
+          git diff --exit-code
+      - name: Verify the fix
+        run: |
+          go test -count=1 -v -run '^TestJSONFormatterPrefixedFieldCollision$' .
+          go vet .
+      - name: Run the suite with the race detector
+        run: go test -race -count=1 ./...
